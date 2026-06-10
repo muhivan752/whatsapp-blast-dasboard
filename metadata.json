@@ -1,0 +1,6 @@
+{
+  "name": "WhatsApp Blast Dashboard",
+  "description": "Multi-Device WhatsApp Blast and Omnichannel Gateway Boilerplate and Interactive Simulator Interface",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

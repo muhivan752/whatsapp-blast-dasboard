@@ -1,0 +1,164 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum InstanceStatus {
+  CONNECTED
+  DISCONNECTED
+  INITIALIZING
+  AUTHENTICATING
+}
+
+enum CampaignStatus {
+  DRAFT
+  PENDING
+  PROCESSING
+  COMPLETED
+  PAUSED
+  FAILED
+}
+
+enum MessageStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+model Tenant {
+  id          String              @id @default(uuid())
+  name        String
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+  users       User[]
+  instances   WhatsappInstance[]
+  campaigns   Campaign[]
+  groups      ContactGroup[]
+  contacts    Contact[]
+}
+
+model User {
+  id          String   @id @default(uuid())
+  email       String   @unique
+  password    String   // Hashed password
+  name        String
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model WhatsappInstance {
+  id                 String           @id @default(uuid())
+  tenantId           String
+  tenant             Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name               String
+  phone              String?          // Connected phone number
+  status             InstanceStatus   @default(DISCONNECTED)
+  token              String           @unique // API/Webhook authentication token
+  
+  // Rate-limiting and humanization configuration JSON
+  // Example: { "minDelay": 15, "maxDelay": 45, "presenceDelayPerCharMs": 50 }
+  rateLimitConfig    Json             @default("{\"minDelay\": 15, \"maxDelay\": 45, \"presenceDelayPerCharMs\": 50}")
+  
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  sessions           WhatsappSession[]
+  campaigns          Campaign[]
+}
+
+// Stores stateless Baileys authentication states (creds, keys)
+model WhatsappSession {
+  id         String           @id @default(uuid())
+  instanceId String
+  instance   WhatsappInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+  
+  // Types of Baileys storage category: "creds" or dynamic state data files e.g. "keys-X"
+  category   String           
+  keyId      String           // Corresponds to the Baileys nested subkey/id for keys
+  value      String           // Sanitized/Stringified JSON blob
+  
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  @@unique([instanceId, category, keyId])
+  @@index([instanceId, category])
+}
+
+model ContactGroup {
+  id          String    @id @default(uuid())
+  tenantId    String
+  tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  contacts    Contact[]
+}
+
+model Contact {
+  id          String         @id @default(uuid())
+  tenantId    String
+  tenant      Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  groupId     String?
+  group       ContactGroup?  @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  name        String
+  phone       String         // Phone number in E.164 format (e.g., +62821...)
+  
+  // Custom contact tags and metadata (e.g. { "company": "Acme", "tier": "Enterprise" })
+  metadata    Json           @default("{}")
+  tags        String[]       // Array of searchable tags
+  
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  messageLogs MessageLog[]
+
+  @@unique([tenantId, phone])
+}
+
+model Campaign {
+  id                String           @id @default(uuid())
+  tenantId          String
+  tenant            Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  whatsappInstanceId String
+  whatsappInstance  WhatsappInstance @relation(fields: [whatsappInstanceId], references: [id])
+  
+  name              String
+  messageTemplate   String           // Draft message (supports Spintax: "{Halo|Hi} [Nama]")
+  scheduledAt       DateTime?        // null means direct execution
+  totalMessages     Int              @default(0)
+  sentMessages      Int              @default(0)
+  failedMessages    Int              @default(0)
+  status            CampaignStatus   @default(DRAFT)
+  
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  messageLogs       MessageLog[]
+}
+
+model MessageLog {
+  id             String       @id @default(uuid())
+  campaignId     String?
+  campaign       Campaign?    @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  contactId      String?
+  contact        Contact?     @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  
+  receiverNumber String       // Copied E.164 format
+  body           String       // Parsed and spintax-compiled text dispatched to Whatsapp
+  status         MessageStatus @default(PENDING)
+  errorMessage   String?
+  sentAt         DateTime?
+  
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([campaignId])
+  @@index([status])
+}
